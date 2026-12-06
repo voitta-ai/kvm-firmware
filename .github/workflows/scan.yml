@@ -25,5 +25,5 @@ jobs:
         run: |
           python3 -m pip install --quiet pillow
           python3 -m py_compile rm10/device/voitta_screen.py comet-q/make_logos.py
-          python3 rm10/device/voitta_screen.py --preview /tmp/preview
+          mkdir -p /tmp/preview && python3 rm10/device/voitta_screen.py --preview /tmp/preview
           python3 comet-q/make_logos.py /tmp/q --vpn 10.8.0.7
