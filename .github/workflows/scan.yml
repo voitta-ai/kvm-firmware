@@ -27,3 +27,5 @@ jobs:
           python3 -m py_compile rm10/device/voitta_screen.py comet-q/make_logos.py
           mkdir -p /tmp/preview && python3 rm10/device/voitta_screen.py --preview /tmp/preview
           python3 comet-q/make_logos.py /tmp/q --vpn 10.8.0.7
+          python3 -m py_compile comet-q/clock/clock.py comet-q/clock/make_clock.py
+          (cd comet-q/clock && python3 test_doubletap.py)

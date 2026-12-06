@@ -38,6 +38,9 @@ show() {
 # directory), GL's normal restart, then any copy other than the one GL's pid file names is stopped.
 restart_app() {
     mkdir /var/run/voitta-gui.lock 2>/dev/null || return 0
+    # The optional clock (comet-q/clock/) pauses the app while it shows; a paused app does not stop on SIGTERM. Resume
+    # it first; the clock pauses the new copy within a second.
+    for p in $(pidof gl_kvm_gui); do kill -CONT "$p" 2>/dev/null; done
     /etc/init.d/S39gl-kvm-gui restart >/dev/null 2>&1
     sleep 3
     keep=$(cat /var/run/gl_kvm_gui.pid 2>/dev/null)

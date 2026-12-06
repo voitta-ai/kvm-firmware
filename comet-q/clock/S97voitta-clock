@@ -1,0 +1,37 @@
+#!/bin/sh
+# The analog clock on the round screen (comet-q/clock/ in voitta-ai/kvm-firmware): shown until the screen is touched, GL's own screen while
+# it is used, the clock again after a minute without a touch. Stopping it gives the screen back to GL's app.
+#   CLOCK_FACE: noir | enamel | bleu (set in /etc/kvmd/user/voitta/clock/face, one word)
+
+DIR=/etc/kvmd/user/voitta/clock
+PIDFILE=/var/run/voitta-clock.pid
+
+case "$1" in
+    start)
+        printf "Starting voitta-clock: "
+        [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null && { echo "already running"; exit 0; }
+        face=$(cat "$DIR/face" 2>/dev/null || echo noir)
+        CLOCK_FACE="$face" nohup python3 "$DIR/clock.py" "$DIR/art" >>/var/log/voitta-clock.log 2>&1 &
+        echo $! > "$PIDFILE"
+        echo "OK ($face)"
+        ;;
+    stop)
+        printf "Stopping voitta-clock: "
+        [ -f "$PIDFILE" ] && kill "$(cat $PIDFILE)" 2>/dev/null
+        sleep 1
+        for p in $(pidof gl_kvm_gui); do kill -CONT "$p" 2>/dev/null; done      # whatever happened, GL's app runs
+        rm -f "$PIDFILE"
+        echo "OK"
+        ;;
+    restart)
+        "$0" stop
+        "$0" start
+        ;;
+    status)
+        [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null && echo "running" || echo "stopped"
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

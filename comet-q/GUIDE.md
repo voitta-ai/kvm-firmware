@@ -153,6 +153,10 @@ does not do.
 They need two things to use the KVM from their side: that `check` said `ALL OK`, and the KVM's admin password (step
 3), given to them privately. With Voitta, the KVM is then added at https://kvm.voitta.ai with its VPN address.
 
+## Optional: an analog clock on the round screen
+
+Shown until the screen is touched; GL's own screen while the KVM is used. See [clock/README.md](clock/README.md).
+
 ## Later
 
 | To | Do |

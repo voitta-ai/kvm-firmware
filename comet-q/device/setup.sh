@@ -184,12 +184,13 @@ cmd_check() {
 
 cmd_uninstall() {
     need_q
-    for s in S96voitta-home S95voitta-share S90voitta-wg; do
+    for s in S97voitta-clock S96voitta-home S95voitta-share S90voitta-wg; do
         [ -x $U/scripts/$s ] && $U/scripts/$s stop >/dev/null 2>&1 || true
         rm -f $U/scripts/$s
     done
     rm -f $WG $WG.previous $BIN/wireguard-go $BIN/wgset $U/voitta/S96voitta-home
-    rm -rf $U/voitta/home
+    rm -rf $U/voitta/home $U/voitta/clock
+    for p in $(pidof gl_kvm_gui); do kill -CONT "$p" 2>/dev/null; done   # never leave GL's screen app paused
     rm -f $MEDIA/README-VOITTA.md $MEDIA/WIFI-SETUP.txt
     if [ -d $ORIG/picture ]; then
         for f in boot/logo.png logo.bmp home/background.png; do

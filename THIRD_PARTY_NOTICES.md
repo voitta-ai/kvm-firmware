@@ -33,3 +33,9 @@ Modules compiled into them (the exact versions are in each program's `go.mod`):
 - **Fonts** (IBM Plex Sans, DM Sans; SIL Open Font License) are read from the KVM's own firmware at run time.
 - **On the RM10**, the scripts call programs already in the firmware: `wg` and `wg-quick` (GPL-2.0), `connmanctl`
   (GPL-2.0), `curl`, Python and Pillow.
+
+## Fonts for the optional Comet Q clock (not included)
+
+`comet-q/clock/make_clock.py` draws with Cinzel, Cormorant Garamond and Barlow Condensed, all under the SIL Open Font
+License 1.1 (https://openfontlicense.org). They are not in this repository or its release zip; the clock's README
+fetches them from https://github.com/google/fonts. Barlow Condensed is then copied onto the KVM with the clock's art.
