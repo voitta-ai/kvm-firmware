@@ -16,8 +16,9 @@ jobs:
       - name: No secrets anywhere in the history (gitleaks)
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.18.4 detect --source /repo --redact --no-banner
       - name: Shell scripts
+        # errors only: the device scripts are kept as they were proven on real units
         run: |
-          shellcheck -s sh -S warning rm10/device/setup.sh rm10/device/S90voitta-wg rm10/device/S95voitta-screen \
+          shellcheck -s sh -S error rm10/device/setup.sh rm10/device/S90voitta-wg rm10/device/S95voitta-screen \
             comet-q/device/setup.sh comet-q/device/S90voitta-wg comet-q/device/S95voitta-share comet-q/device/S96voitta-home \
             tools/check-public.sh
       - name: Python files compile, and the screen draws

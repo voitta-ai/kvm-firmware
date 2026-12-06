@@ -5,7 +5,7 @@
 # Addresses allowed in examples: 10.8.0.x and 10.9.0.x (a VPN), 192.168.1.x (a home network), 192.168.246.x (GL's
 # own USB networking), and names under example.com.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 bad=0
 files=$(git ls-files | grep -vE '(^|/)go\.sum$|^tools/check-public\.sh$')
 hit() { echo "NOT PUBLIC: $1"; echo "$2" | sed 's/^/    /'; bad=1; }
