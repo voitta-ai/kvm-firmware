@@ -1,0 +1,14 @@
+# WireGuard files and anything else that holds a key or a password never go in this repository.
+*.conf
+*.key
+*.env
+.env*
+secrets/
+# built programs and pictures
+comet-q/device/wireguard-go
+comet-q/device/wgset
+out/
+dist/
+*.zip
+__pycache__/
+.DS_Store

@@ -1,0 +1,40 @@
+#!/bin/sh
+# Show the KVM's own drive (label GLKVM, /dev/mtdblock10 = /dev/block/by-name/media) to the computer at every start,
+# so the Voitta notes on it are always visible. Run at boot by /etc/init.d/S99custom from /etc/kvmd/user/scripts/.
+#
+# It points the USB drive slot straight at the storage, READ-ONLY. The web console's "File Sharing" button does the same
+# through kvmd, but read-write and with a login (no password is kept on the KVM for it).
+#
+# Read-only because the KVM keeps this filesystem mounted read-write at /userdata/media: two writers on one exFAT
+# corrupt it. Measured 2026-11-23: a Mac given it read-write wrote its .fseventsd index while the KVM's mount held a
+# stale map of free space; the KVM's next file landed on clusters the Mac had used, and the Mac read exFAT records as
+# the file. Before attaching, the KVM's caches are flushed and dropped so the computer reads what is on the device.
+#
+# To change the files: `S95voitta-share stop` (detaches), write to /userdata/media, then `S95voitta-share start`.
+# The console shows the drive as not connected while the computer sees it this way.
+
+LUN=/sys/kernel/config/usb_gadget/rockchip/functions/mass_storage.0/lun.0
+DEV=/dev/mtdblock10
+LOG=/tmp/voitta-share.log
+
+case "$1" in
+    start)
+        printf "Starting voitta-share: "
+        (
+            # The USB gadget is built by kvmd-otg early in boot; wait for its drive slot, then attach (up to 2 min).
+            for i in $(seq 1 60); do [ -w $LUN/file ] && [ -b $DEV ] && break; sleep 2; done
+            sleep 3
+            sync; blockdev --flushbufs $DEV 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches
+            if [ -z "$(cat $LUN/file 2>/dev/null)" ]; then
+                echo 1 > $LUN/ro                    # only while detached: the slot refuses changes once attached
+                echo $DEV > $LUN/file 2>>$LOG && echo "$(date) attached $DEV read-only" >>$LOG || echo "$(date) attach failed" >>$LOG
+            else
+                echo "$(date) already attached: $(cat $LUN/file)" >>$LOG
+            fi
+        ) &
+        echo "OK (in the background, see $LOG)"
+        ;;
+    stop)
+        printf "Stopping voitta-share: "; sync; echo > $LUN/file 2>/dev/null; echo "OK" ;;
+    *) echo "Usage: $0 {start|stop}"; exit 1 ;;
+esac

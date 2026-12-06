@@ -1,0 +1,135 @@
+#!/bin/sh
+# WireGuard, always on, on the GL.iNet Comet Q (GL-RMQ1, firmware rmq1-1.8.3): its kernel has no WireGuard, so the
+# tunnel is wireguard-go (userspace, /dev/net/tun) configured by wgset, both built for armv7 (comet-q/GUIDE.md).
+# Run at boot by /etc/init.d/S99custom from /etc/kvmd/user/scripts/. The config is /etc/kvmd/user/wireguard/wg0.conf.
+#
+# Split tunnel: only the networks in wg0.conf's AllowedIPs go through it (setup.sh writes the VPN's own network there);
+# everything else stays on the local Wi-Fi. A default route (anything/0) is refused: it would take the KVM's own
+# internet connection, and with it the tunnel.
+#
+# Always on: one loop, started at boot and never giving up. Every 30 s it checks that wireguard-go runs, the interface
+# exists, and the last handshake is under 5 minutes old and not in the future; otherwise it takes the tunnel down,
+# trusts the clock again, and brings it back, waiting longer between tries while it keeps failing (up to 5 minutes).
+#
+# Clock gate: this device has no clock battery. A handshake sent with a wrong
+# clock (once 2083) makes the server drop every later one as a replay. So no tunnel until the clock agrees, within 5
+# minutes, with the HTTPS Date of two of three sites that agree with each other within 2 minutes and say 2026 or later. If the
+# clock is off, it is set from them; if they cannot be reached, it waits.
+
+DIR=/etc/kvmd/user/wireguard
+CONF=$DIR/wg0.conf
+BIN=/etc/kvmd/user/voitta/bin
+IF=wg0
+LOG=/tmp/voitta-wg.log
+PIDF=/var/run/voitta-wg-watchdog.pid
+WGPID=/var/run/voitta-wg.pid
+STALE=300                     # a handshake older than this (seconds) means the tunnel is down
+
+log() { echo "$(date '+%F %T') $*" >>$LOG; }
+addr() { sed -n 's/^[[:space:]]*Address[[:space:]]*=[[:space:]]*//Ip' "$CONF" | head -1 | cut -d, -f1; }
+routes() { sed -n 's/^[[:space:]]*AllowedIPs[[:space:]]*=[[:space:]]*//Ip' "$CONF" | head -1 | tr ',' ' '; }
+mtu() { v=$(sed -n 's/^[[:space:]]*MTU[[:space:]]*=[[:space:]]*//Ip' "$CONF" | head -1); echo "${v:-1420}"; }
+
+# Prints "ok", "set" (the clock was wrong and has been set) or "wait" (the sites could not be reached or disagree).
+clock_check() {
+    python3 - <<'EOF' 2>>$LOG
+import email.utils, os, ssl, time, urllib.request
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE   # the clock may be wrong
+import urllib.error
+def date(url):
+    # A refusal (Cloudflare answers this request with 403) still carries the Date header: it is the server's clock.
+    try:
+        h = urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=8, context=ctx).headers
+    except urllib.error.HTTPError as e:
+        h = e.headers
+    except Exception:
+        return None
+    try:
+        return email.utils.parsedate_to_datetime(h["Date"]).timestamp()
+    except Exception:
+        return None
+got = [d for d in (date(u) for u in ("https://www.google.com/", "https://www.cloudflare.com/",
+                                     "https://www.microsoft.com/")) if d is not None]
+pair = next(((x, y) for i, x in enumerate(got) for y in got[i + 1:] if abs(x - y) <= 120), None)
+a = pair[0] if pair else None
+if a is None or time.gmtime(a).tm_year < 2026:
+    print("wait")
+elif abs(time.time() - a) > 300:
+    os.system("date -u -s '@%d' >/dev/null" % int(a))
+    print("set")
+else:
+    print("ok")
+EOF
+}
+
+up() {
+    [ -f "$CONF" ] || { log "no $CONF"; return 1; }
+    case " $(routes) " in *"/0 "*) log "AllowedIPs holds a default route: refused (see the top of this script)"; return 1 ;; esac
+    ip link show $IF >/dev/null 2>&1 && return 0
+    # In the foreground (-f), as a child of this script: wireguard-go's own daemonising re-executes itself with
+    # WG_PROCESS_FOREGROUND=1 appended to the environment, and any earlier value wins on this system, so setting it
+    # made every copy start another (2026-11-23: 150 copies in a minute). Never set that variable here.
+    $BIN/wireguard-go -f $IF >>$LOG 2>&1 &
+    echo $! > $WGPID
+    for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /var/run/wireguard/$IF.sock ] && break; sleep 0.3; done
+    [ -S /var/run/wireguard/$IF.sock ] || { log "wireguard-go did not start"; down; return 1; }
+    # wgset applies the private key and the peer, read from the file (never from a command line).
+    $BIN/wgset $IF "$CONF" >>$LOG 2>&1 || { down; return 1; }
+    ip addr add "$(addr)" dev $IF
+    ip link set $IF mtu "$(mtu)" up
+    for r in $(routes); do ip route replace $r dev $IF; done
+    log "up $(addr)"
+}
+
+down() {
+    [ -f $WGPID ] && kill "$(cat $WGPID)" 2>/dev/null; rm -f $WGPID
+    ip link del $IF 2>/dev/null; rm -f /var/run/wireguard/$IF.sock
+}
+
+# Healthy: the process runs, the interface exists, and the handshake is recent (or the tunnel is less than STALE old
+# and has not had its first one yet).
+healthy() {
+    [ -f $WGPID ] && kill -0 "$(cat $WGPID)" 2>/dev/null && ip link show $IF >/dev/null 2>&1 || return 1
+    a=$($BIN/wgset age $IF 2>/dev/null)
+    case "$a" in
+        never) [ $(( $(date +%s) - ${started:-0} )) -lt $STALE ] ;;
+        ''|*[!0-9-]*) return 1 ;;
+        *) [ "$a" -ge 0 ] && [ "$a" -lt $STALE ] ;;
+    esac
+}
+
+loop() {
+    pause=10
+    while :; do
+        if ! healthy; then
+            down
+            c=$(clock_check)
+            case "$c" in
+                wait) log "clock not trusted yet (sites unreachable or disagreeing); waiting ${pause}s" ;;
+                *)    [ "$c" = set ] && log "clock was wrong; set from HTTPS Date"
+                      if up; then started=$(date +%s); pause=10; else log "bringing $IF up failed; next try in ${pause}s"; fi ;;
+            esac
+            if ! healthy; then sleep $pause; [ $pause -lt 300 ] && pause=$((pause * 2)); [ $pause -gt 300 ] && pause=300; continue; fi
+        fi
+        sleep 30
+    done
+}
+
+case "$1" in
+    start)
+        printf "Starting voitta-wg: "
+        mkdir -p /var/run/wireguard
+        [ -f $PIDF ] && kill "$(cat $PIDF)" 2>/dev/null
+        loop </dev/null >/dev/null 2>&1 &
+        echo $! > $PIDF
+        echo "OK (always on; see $LOG)"
+        ;;
+    stop)
+        printf "Stopping voitta-wg: "
+        [ -f $PIDF ] && kill "$(cat $PIDF)" 2>/dev/null; rm -f $PIDF
+        down; echo "OK"
+        ;;
+    restart) $0 stop; sleep 1; $0 start ;;
+    status) ip -br addr show $IF 2>/dev/null || echo "$IF down"; $BIN/wgset show $IF 2>/dev/null ;;
+    *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+esac

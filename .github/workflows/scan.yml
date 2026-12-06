@@ -1,0 +1,28 @@
+name: scan
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Nothing private in the files
+        run: sh tools/check-public.sh
+      - name: No secrets anywhere in the history (gitleaks)
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.18.4 detect --source /repo --redact --no-banner
+      - name: Shell scripts
+        run: |
+          shellcheck -s sh -S warning rm10/device/setup.sh rm10/device/S90voitta-wg rm10/device/S95voitta-screen \
+            comet-q/device/setup.sh comet-q/device/S90voitta-wg comet-q/device/S95voitta-share comet-q/device/S96voitta-home \
+            tools/check-public.sh
+      - name: Python files compile, and the screen draws
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 -m py_compile rm10/device/voitta_screen.py comet-q/make_logos.py
+          python3 rm10/device/voitta_screen.py --preview /tmp/preview
+          python3 comet-q/make_logos.py /tmp/q --vpn 10.8.0.7

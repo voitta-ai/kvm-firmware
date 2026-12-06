@@ -1,0 +1,63 @@
+#!/bin/sh
+# WireGuard client, always on (the address is in wg0.conf). Run at boot by /etc/init.d/S99custom.
+#
+# The tunnel starts only once the clock is trusted. This KVM has no clock battery: one read 2083 at boot, sent a
+# handshake with that time, and the server then dropped every later handshake as a replay for hours. So: before any
+# handshake, the clock must agree with the Date of two HTTPS servers that agree with each other (curl -k: a wrong
+# clock fails TLS checks); if it is off, it is set from them.
+# A watcher re-creates the tunnel when the last handshake is older than 5 min or lies in the future (for example the
+# server's address changed: WireGuard resolves the endpoint name only once), taking the tunnel down and re-checking
+# the clock first, so a jumped clock is never used for a handshake.
+CONF=/etc/kvmd/user/wireguard/wg0.conf
+PID=/run/wg0-watch.pid
+
+case "$1" in
+start)
+    [ -f $PID ] && kill $(cat $PID) 2>/dev/null
+    setsid sh -c '
+        CONF='"$CONF"'
+        log() { logger -t wg0 "$*"; }
+        up() { wg-quick down $CONF >/dev/null 2>&1; wg-quick up $CONF; }
+        web_time() {
+            d=$(curl -skI -m 6 "$1" 2>/dev/null | sed -n "s/^[Dd]ate: *//p" | tr -d "\r")
+            [ -n "$d" ] && date -u -d "$d" +%s 2>/dev/null
+        }
+        clock_ok() {
+            a=$(web_time https://www.google.com); b=$(web_time https://www.cloudflare.com)
+            [ -n "$a" ] && [ -n "$b" ] || return 1
+            [ $(( a > b ? a - b : b - a )) -le 120 ] || return 1    # the two must agree
+            [ "$a" -ge 1767225600 ] || return 1                     # and be after 2026-01-01
+            now=$(date +%s); off=$(( now > a ? now - a : a - now ))
+            if [ $off -gt 300 ]; then
+                date -u -s "@$a" >/dev/null && log "clock was $off s off, set from HTTPS"
+                now=$(date +%s); off=$(( now > a ? now - a : a - now ))
+            fi
+            [ $off -le 300 ]
+        }
+        until clock_ok; do sleep 15; done
+        until up; do sleep 10; done
+        log "tunnel up, clock trusted"
+        while sleep 60; do
+            now=$(date +%s)
+            last=$(wg show wg0 latest-handshakes 2>/dev/null | awk "{print \$2}")
+            if [ -z "$last" ] || [ "$last" -gt "$now" ] || [ $((now - last)) -gt 300 ]; then
+                log "handshake stale or in the future (${last:-none}, now $now): restarting after a clock check"
+                wg-quick down $CONF >/dev/null 2>&1
+                until clock_ok; do sleep 15; done
+                until up; do sleep 10; done
+            fi
+        done
+    ' >/dev/null 2>&1 </dev/null &
+    echo $! > $PID
+    ;;
+stop)
+    [ -f $PID ] && kill $(cat $PID) 2>/dev/null
+    rm -f $PID
+    wg-quick down $CONF 2>/dev/null
+    ;;
+status)
+    ip -br addr show wg0 2>/dev/null || echo "wg0 down"
+    wg show wg0 latest-handshakes 2>/dev/null | awk -v now="$(date +%s)" '{ print ($2 == 0 ? "no handshake yet" : "last handshake " now - $2 " s ago") }'
+    ;;
+*) echo "Usage: $0 {start|stop|status}"; exit 1 ;;
+esac

@@ -1,0 +1,38 @@
+#!/bin/sh
+# The KVM's own screen: Wi-Fi networks as buttons, and the VPN state. Run at boot by /etc/init.d/S99custom.
+# `stop` gives the screen back to GL's program. See /etc/kvmd/user/voitta/voitta_screen.py.
+PY=/etc/kvmd/user/voitta/voitta_screen.py
+PID=/run/voitta-screen.pid
+
+# Every running copy, whatever started it and whatever the pid file says.
+copies() {
+    for d in /proc/[0-9]*; do
+        [ "$(cat "$d/cmdline" 2>/dev/null | tr '\0' ' ')" = "python3 $PY " ] && echo "${d#/proc/}"
+    done
+}
+
+halt() {
+    [ -f $PID ] && kill "$(cat $PID)" 2>/dev/null
+    rm -f $PID
+    for p in $(copies); do kill "$p" 2>/dev/null; done
+    for i in 1 2 3 4 5; do [ -z "$(copies)" ] && break; sleep 1; done
+    for p in $(copies); do kill -9 "$p" 2>/dev/null; done
+    # our program pauses GL's screen program while it runs; GL's is never left paused
+    killall -CONT gl_kvm_gui 2>/dev/null
+    return 0
+}
+
+case "$1" in
+start)
+    halt
+    setsid python3 $PY >/dev/null 2>&1 </dev/null &
+    echo $! > $PID
+    ;;
+stop)
+    halt
+    ;;
+status)
+    if [ -n "$(copies)" ]; then echo "running"; else echo "stopped"; fi
+    ;;
+*) echo "Usage: $0 {start|stop|status}"; exit 1 ;;
+esac

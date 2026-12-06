@@ -1,0 +1,79 @@
+#!/bin/sh
+# The VPN line on the round screen's home page (comet-q/GUIDE.md). GL's screen app (gl_kvm_gui) cannot be told
+# what to draw, but it draws its home page on a backdrop picture it reads at start. Two backdrops are made in advance
+# (make_logos.py --vpn ADDRESS): "VPN <its address>" in green, "VPN off" in grey. Every 15 s this reads the tunnel's last handshake; when
+# the state has changed (and stayed so for two readings) it puts the matching backdrop in place and restarts only the
+# screen app, which takes about two seconds. So it restarts the app when the VPN goes up or down, never otherwise.
+
+HOME_DIR=/etc/rmq1-gui/picture/home
+MINE=/etc/kvmd/user/voitta/home
+WGSET=/etc/kvmd/user/voitta/bin/wgset
+PIDFILE=/var/run/voitta-home.pid
+LOG=/tmp/voitta-home.log
+UP_WITHIN=180                       # a handshake this recent means the tunnel is up (WireGuard rekeys every 2 min)
+
+state_now() {
+    out=$($WGSET show wg0 2>/dev/null)
+    case "$out" in
+        *"handshake="*" ago"*) ;;
+        *) echo off; return ;;
+    esac
+    age=$(echo "$out" | sed -n 's/.*handshake=\([0-9hms.]*\) ago.*/\1/p' | awk '{
+        t = 0; s = $0
+        while (match(s, /[0-9.]+[hms]/)) { v = substr(s, RSTART, RLENGTH); u = substr(v, length(v));
+            t += (u == "h" ? 3600 : (u == "m" ? 60 : 1)) * (v + 0); s = substr(s, RSTART + RLENGTH) }
+        print int(t) }')
+    [ -n "$age" ] && [ "$age" -le $UP_WITHIN ] && echo up || echo off
+}
+
+show() {
+    cp "$MINE/background-vpn-$1.png" "$HOME_DIR/background.png.new" && mv "$HOME_DIR/background.png.new" "$HOME_DIR/background.png"
+    echo "$1" > /var/run/voitta-home.shown
+    restart_app
+    echo "$(date) showing VPN $1" >> "$LOG"
+}
+
+# GL's own "restart" stops only the copy its pid file names, and GL's monitor (gl_kvm_monitor) starts one whenever none
+# runs: overlapping restarts left two copies drawing over each other. So: one restart at a time (a lock
+# directory), GL's normal restart, then any copy other than the one GL's pid file names is stopped.
+restart_app() {
+    mkdir /var/run/voitta-gui.lock 2>/dev/null || return 0
+    /etc/init.d/S39gl-kvm-gui restart >/dev/null 2>&1
+    sleep 3
+    keep=$(cat /var/run/gl_kvm_gui.pid 2>/dev/null)
+    for p in $(pidof gl_kvm_gui); do [ "$p" = "$keep" ] || kill "$p" 2>/dev/null; done
+    rmdir /var/run/voitta-gui.lock
+}
+
+loop() {
+    last=""
+    while true; do
+        s=$(state_now)
+        shown=$(cat /var/run/voitta-home.shown 2>/dev/null)
+        if [ "$s" = "$last" ] && [ "$s" != "$shown" ]; then show "$s"; fi
+        last=$s
+        sleep 15
+    done
+}
+
+case "$1" in
+    start)
+        printf "Starting voitta-home: "
+        [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null && { echo "already running"; exit 0; }
+        # At boot the app already shows the backdrop in place; record which one that is, so nothing restarts needlessly.
+        for s in up off; do cmp -s "$MINE/background-vpn-$s.png" "$HOME_DIR/background.png" && echo "$s" > /var/run/voitta-home.shown; done
+        loop >/dev/null 2>&1 &
+        echo $! > "$PIDFILE"
+        echo "OK"
+        ;;
+    stop)
+        printf "Stopping voitta-home: "
+        [ -f "$PIDFILE" ] && kill "$(cat $PIDFILE)" 2>/dev/null
+        rm -f "$PIDFILE"
+        echo "OK"
+        ;;
+    status)
+        echo "tunnel: $(state_now); shown: $(cat /var/run/voitta-home.shown 2>/dev/null || echo none)"
+        ;;
+    *) echo "Usage: $0 {start|stop|status}"; exit 1 ;;
+esac

@@ -1,0 +1,83 @@
+# Builds the release zip: this repository's files, plus the two programs a Comet Q needs (its kernel has no
+# WireGuard), built here from public sources, with every licence text and a checksum list.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+env:
+  WIREGUARD_GO_TAG: "0.0.20250522"
+  WIREGUARD_GO_COMMIT: f333402bd9cbe0f3eeb02507bd14e23d7d639280
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nothing private in the files
+        run: sh tools/check-public.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: wireguard-go, unchanged, at a pinned commit
+        run: |
+          git clone --quiet https://github.com/WireGuard/wireguard-go /tmp/wireguard-go
+          cd /tmp/wireguard-go
+          git checkout --quiet "$WIREGUARD_GO_TAG"
+          test "$(git rev-parse HEAD)" = "$WIREGUARD_GO_COMMIT"
+      - name: Build both for the Comet Q (Linux, armv7)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: arm
+          GOARM: "7"
+        run: |
+          out="$PWD/comet-q/device"
+          (cd /tmp/wireguard-go && go build -trimpath -ldflags="-s -w" -o "$out/wireguard-go" .)
+          (cd comet-q/wgset && go build -trimpath -ldflags="-s -w" -o "$out/wgset" .)
+          file "$out/wireguard-go" "$out/wgset"
+      - name: Licence texts of everything compiled in
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: "7"
+        run: |
+          mkdir -p licenses
+          for src in /tmp/wireguard-go comet-q/wgset; do
+            (cd "$src" && go list -deps -f '{{with .Module}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}' . | sort -u) |
+            while read -r mod dir; do
+              [ -n "$dir" ] || continue
+              name=$(echo "$mod" | tr '/' '_')
+              found=0
+              for f in "$dir"/LICENSE* "$dir"/COPYING* "$dir"/PATENTS; do
+                [ -f "$f" ] && { mkdir -p "licenses/$name"; cp "$f" "licenses/$name/"; found=1; }
+              done
+              # golang.zx2c4.com/wireguard/wgctrl and the main modules keep their licence at their root
+              [ $found = 1 ] || echo "no licence file found in $mod" >> licenses/MISSING.txt
+            done
+          done
+          mkdir -p licenses/wireguard-go licenses/go
+          cp /tmp/wireguard-go/LICENSE licenses/wireguard-go/
+          cp "$(go env GOROOT)/LICENSE" licenses/go/
+          # wgset is this repository's own (MIT, ../LICENSE); nothing else may be missing
+          if [ -f licenses/MISSING.txt ]; then grep -v 'kvm-firmware\|^no licence file found in wgset@' licenses/MISSING.txt && exit 1; rm -f licenses/MISSING.txt; fi
+          ls licenses
+      - name: Zip
+        run: |
+          v="${GITHUB_REF_NAME}"
+          d="kvm-firmware-$v"
+          mkdir "$d"
+          cp -r README.md LICENSE TRADEMARKS.md THIRD_PARTY_NOTICES.md rm10 comet-q licenses "$d/"
+          rm -rf "$d/comet-q/wgset"
+          (cd "$d" && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS)
+          zip -qr "$d.zip" "$d"
+          sha256sum "$d.zip" > "$d.zip.sha256"
+          unzip -l "$d.zip"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME}"
+          gh release create "$v" "kvm-firmware-$v.zip" "kvm-firmware-$v.zip.sha256" \
+            --title "$v" --notes "Unpack the zip and follow rm10/GUIDE.md (Comet Pro) or comet-q/GUIDE.md (Comet Q)."

@@ -1,0 +1,13 @@
+VOITTA KVM - CONNECT TO WI-FI
+
+1. On the KVM's round screen, swipe in from the right edge.
+2. Tap Wi-Fi.
+3. Choose your network and type its password.
+4. The home screen shows the KVM's IP address.
+5. On a computer on the same network, open:  https://<that IP>
+   (accept the certificate warning; log in as admin)
+
+Already on Wi-Fi and moving to another network?
+   Web console: Settings > Network > Switch Wi-Fi
+
+More detail: README-VOITTA.md on this drive.

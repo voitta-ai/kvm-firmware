@@ -1,0 +1,16 @@
+# Voitta: the computer sees one relative mouse, as a real mouse is. GL's default is an absolute one (the computer
+# sees a tablet), with a relative one as an alternative. Applied at the next start of the KVM.
+otg:
+    devices:
+        hid:
+            mouse:
+                start: true
+                absolute: false
+            mouse_alt:
+                start: false
+kvmd:
+    hid:
+        mouse:
+            absolute: false
+        mouse_alt:
+            device: ""
