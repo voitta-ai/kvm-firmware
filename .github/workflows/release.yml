@@ -50,8 +50,9 @@ jobs:
               [ -n "$dir" ] || continue
               name=$(echo "$mod" | tr '/' '_')
               found=0
-              for f in "$dir"/LICENSE* "$dir"/COPYING* "$dir"/PATENTS; do
-                [ -f "$f" ] && { mkdir -p "licenses/$name"; cp "$f" "licenses/$name/"; found=1; }
+              # any spelling: one module names its file "license"
+              for f in $(find "$dir" -maxdepth 1 -type f \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'patents' -o -iname 'notice*' \)); do
+                mkdir -p "licenses/$name"; cp "$f" "licenses/$name/"; found=1
               done
               # golang.zx2c4.com/wireguard/wgctrl and the main modules keep their licence at their root
               [ $found = 1 ] || echo "no licence file found in $mod" >> licenses/MISSING.txt
